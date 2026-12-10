@@ -1,0 +1,5 @@
+files/
+dirs.json
+server.log
+.bak/
+__pycache__/

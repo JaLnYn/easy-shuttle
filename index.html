@@ -1,0 +1,108 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shuttle</title>
+<style>
+:root{color-scheme:light dark;font:15px system-ui,sans-serif}
+body{max-width:760px;margin:32px auto;padding:0 16px}
+#drop{display:block;border:2px dashed #888;border-radius:12px;padding:40px;text-align:center;cursor:pointer}
+#drop.on,#drop:focus-within{border-color:#3b82f6;background:#3b82f622}
+#file{position:absolute;opacity:0;width:1px}
+li{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid #8884}
+ul{padding:0}.thumb{width:48px;height:48px;object-fit:cover;border-radius:6px;background:#8883;flex:none}
+.info{flex:1;min-width:0;overflow-wrap:anywhere}small{display:block;opacity:.6}
+button.thumb{padding:0;border:0;cursor:zoom-in;overflow:hidden}button.thumb>*{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+button.name{all:unset;cursor:pointer}button.name:hover{text-decoration:underline}
+dialog{max-width:100vw;max-height:100vh;width:100vw;height:100vh;margin:0;padding:0;border:0;background:#000e;color:#fff}
+dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#000a}
+#pv{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:8px}
+#pv>*{max-width:100%;max-height:100%;object-fit:contain}
+#bar{display:flex;gap:8px;align-items:center;padding:10px 12px}#bar span{flex:1;min-width:0;overflow-wrap:anywhere}
+#bar button,#bar a{color:#fff;border-color:#fff6}
+#crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:16px 0 0}#crumbs button{border:0;padding:2px 4px;color:#3b82f6}
+.folder{display:flex;align-items:center;justify-content:center;font-size:26px;cursor:pointer;border:0}
+button,a.b{font:inherit;padding:5px 10px;border:1px solid #8886;border-radius:6px;background:none;color:inherit;text-decoration:none;cursor:pointer}
+</style>
+<h1>Shuttle</h1>
+<label id="drop"><input id="file" type="file" multiple><strong>Paste, drop, or click to choose files</strong><small id="hint">Uploads go to ~/shuttle/files and the server path is copied</small></label>
+<p id="status" role="status"></p>
+<nav id="crumbs" aria-label="Folder"></nav>
+<ul id="list"></ul>
+<dialog id="dlg"><div id="bar"><button id="prev" aria-label="Previous">‹</button><button id="next" aria-label="Next">›</button><span id="cap"></span><a class="b" id="dl" download>Download</a><button id="close">Close</button></div><div id="pv"></div></dialog>
+<script>
+const $=s=>document.querySelector(s), say=t=>$('#status').textContent=t;
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e}
+function copy(text){
+  const t=el('textarea',{value:text});document.body.append(t);t.select();
+  const ok=document.execCommand('copy');t.remove();
+  say(ok?'Copied: '+text:'Copy this path: '+text);
+}
+async function upload(files){
+  const paths=[];
+  for(const f of files){
+    say('Uploading '+f.name+'…');
+    let name=f.name||'paste';
+    if(name==='image.png')name='shot-'+new Date().toISOString().replace(/\D/g,'').slice(0,14)+'.png';
+    const r=await fetch('/upload',{method:'POST',headers:{'X-Shuttle':'1','X-Name':encodeURIComponent(name),'X-Sub':encodeURIComponent(upSub())},body:f}).catch(()=>null);
+    if(!r||!r.ok){say('Upload failed: '+name);return}
+    paths.push((await r.json()).path);
+  }
+  await load();
+  if(paths.length)copy(paths.join(' '));
+}
+const IMG=/\.(png|jpe?g|gif|webp|avif|bmp)$/i, VID=/\.(mp4|m4v|mov|webm|ogv)$/i;
+let media=[], cur=-1;
+function show(n){
+  if(!media.length)return;
+  cur=(n+media.length)%media.length;const i=media[cur];
+  $('#pv').replaceChildren(VID.test(i.name)?el('video',{src:i.url,controls:true,autoplay:true,playsInline:true}):el('img',{src:i.url,alt:i.name}));
+  $('#cap').textContent=`${i.name} (${cur+1}/${media.length})`;
+  $('#dl').href=i.url;$('#dl').download=i.name;
+  if(!$('#dlg').open)$('#dlg').showModal();
+}
+$('#dlg').onclose=()=>$('#pv').replaceChildren(); // stops video playback
+$('#close').onclick=()=>$('#dlg').close();
+$('#prev').onclick=()=>show(cur-1);$('#next').onclick=()=>show(cur+1);
+$('#dlg').onclick=e=>{if(e.target.id==='pv')$('#dlg').close()};
+addEventListener('keydown',e=>{if(!$('#dlg').open||e.target.tagName==='VIDEO'&&e.key.startsWith('Arrow'))return;
+  if(e.key==='ArrowLeft')show(cur-1);if(e.key==='ArrowRight')show(cur+1)});
+// Current folder lives in the URL hash (#files/voice-samples) so Back and reload work.
+function loc(){const h=decodeURIComponent(location.hash.slice(1));const k=h.indexOf('/');
+  return h?{dir:k<0?h:h.slice(0,k),sub:k<0?'':h.slice(k+1)}:null}
+const go=(dir,sub)=>location.hash=dir?encodeURIComponent(dir+(sub?'/'+sub:'')).replace(/%2F/g,'/'):'';
+const upSub=()=>{const l=loc();return l&&l.dir==='files'?l.sub:''};
+function crumbs(){
+  const l=loc(),c=[el('button',{textContent:'All',onclick:()=>go()})];
+  if(l){const parts=[l.dir,...l.sub.split('/').filter(Boolean)];
+    parts.forEach((p,n)=>c.push(' / ',el('button',{textContent:p,onclick:()=>go(l.dir,parts.slice(1,n+1).join('/'))})))}
+  $('#crumbs').replaceChildren(...c);
+  $('#hint').textContent='Uploads go to ~/shuttle/files'+(upSub()?'/'+upSub():'')+' and the server path is copied';
+}
+async function load(){
+  const l=loc();crumbs();
+  const r=await fetch('/list'+(l?`?dir=${encodeURIComponent(l.dir)}&sub=${encodeURIComponent(l.sub)}`:''));
+  if(!r.ok){say('Folder not found');go();return}
+  const items=await r.json();
+  media=items.filter(i=>!i.folder&&(IMG.test(i.name)||VID.test(i.name)));
+  $('#list').replaceChildren(...items.map(i=>{
+    if(i.folder){const open=()=>go(i.dir,i.sub);
+      return el('li',{},el('button',{className:'thumb folder',textContent:'📁',onclick:open,ariaLabel:'Open '+i.name}),
+        el('div',{className:'info'},el('button',{className:'name',textContent:i.name+'/',onclick:open}),
+          el('small',{textContent:`${i.dir} · ${i.size} item${i.size==1?'':'s'} · ${new Date(i.time*1000).toLocaleString()}`})),
+        el('button',{textContent:'Copy path',onclick:()=>copy(i.path)}))}
+    const k=media.indexOf(i), open=()=>show(k);
+    const thumb=k<0?el('span',{className:'thumb'}):el('button',{className:'thumb',onclick:open,ariaLabel:'Preview '+i.name},
+      IMG.test(i.name)?el('img',{src:i.url,alt:'',loading:'lazy'}):el('video',{src:i.url+'#t=0.5',muted:true,preload:'metadata',playsInline:true}));
+    const row=el('li',{},thumb,
+      el('div',{className:'info'},k<0?i.name:el('button',{className:'name',textContent:i.name,onclick:open}),el('small',{textContent:`${i.dir} · ${(i.size/1e6).toFixed(2)} MB · ${new Date(i.time*1000).toLocaleString()}`})),
+      el('button',{textContent:'Copy path',onclick:()=>copy(i.path)}),
+      el('a',{className:'b',textContent:'Download',href:i.url,download:i.name}));
+    if(i.dir==='files')row.append(el('button',{textContent:'Delete',onclick:async()=>{
+      if(confirm('Delete '+i.name+'?')){await fetch(i.url,{method:'DELETE',headers:{'X-Shuttle':'1'}});load()}}}));
+    return row;
+  }));
+}
+addEventListener('paste',e=>upload(e.clipboardData.files));
+addEventListener('dragover',e=>{e.preventDefault();$('#drop').classList.add('on')});
+addEventListener('dragleave',()=>$('#drop').classList.remove('on'));
+addEventListener('drop',e=>{e.preventDefault();$('#drop').classList.remove('on');upload(e.dataTransfer.files)});
+$('#file').onchange=e=>upload(e.target.files);
+addEventListener('focus',load);addEventListener('hashchange',load);load();
+</script>
